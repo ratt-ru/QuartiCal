@@ -3,7 +3,7 @@ import numpy as np
 import dask.array as da
 from dask.graph_manipulation import clone
 from quartical.gains.general.flagging import (
-    init_flags, apply_gain_flags_to_gains
+    init_term_flags, apply_gain_flags_to_gains
 )
 
 
@@ -92,6 +92,7 @@ class Gain:
         self.time_interval = term_opts.time_interval
         self.freq_interval = term_opts.freq_interval
         self.respect_scan_boundaries = term_opts.respect_scan_boundaries
+        self.min_baselines = term_opts.min_baselines
         self.initial_estimate = term_opts.initial_estimate
         self.referenced = term_opts.referenced
         self.load_from = term_opts.load_from
@@ -354,14 +355,12 @@ class Gain:
 
         gains = term_kwargs[f"{self.name}_initial_gain"].copy()
 
-        gain_flags = init_flags(
+        gain_flags = init_term_flags(
             gain_shape,
             term_kwargs[f"{self.name}_time_map"],
             term_kwargs[f"{self.name}_freq_map"],
-            ms_kwargs["FLAG"],
-            ms_kwargs["ANTENNA1"],
-            ms_kwargs["ANTENNA2"],
-            ms_kwargs["ROW_MAP"]
+            ms_kwargs,
+            self.min_baselines
         )
 
         gain_flags |= term_kwargs[f"{self.name}_initial_gain_flags"]

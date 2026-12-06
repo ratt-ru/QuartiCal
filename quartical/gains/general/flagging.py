@@ -55,6 +55,167 @@ def init_flags(
     return flags
 
 
+@njit(**JIT_OPTIONS)
+def init_flags_min_baselines(
+    term_shape,
+    time_map,
+    freq_map,
+    flag_col,
+    ant1_col,
+    ant2_col,
+    row_map,
+    min_baselines
+):
+    """Initialise term flags, flagging antennas with too few baselines.
+
+    Like init_flags, but additionally flags an antenna in any solution
+    interval in which it has fewer than min_baselines distinct baselines with
+    at least one unflagged sample. Antennas flagged in this way no longer
+    contribute baselines to their partners, so the procedure is repeated
+    until no further antennas are flagged.
+
+    Memory is O(n_tint*n_fint*n_ant): rows are grouped by baseline and a
+    single (n_tint, n_fint) mask is reused for each baseline.
+    """
+
+    n_tint, n_fint, n_ant, n_dir, _ = term_shape
+
+    n_row = time_map.shape[0]
+    n_chan = freq_map.shape[0]
+
+    # Group rows (in the sense of row_ind) by baseline.
+    keys = np.empty(n_row, dtype=np.int64)
+    for row_ind in range(n_row):
+        row = get_row(row_ind, row_map)
+        keys[row_ind] = np.int64(ant1_col[row])*n_ant + ant2_col[row]
+    order = np.argsort(keys, kind="mergesort")
+
+    # Start and stop positions in order for each baseline.
+    starts = [0]
+    for i in range(1, n_row):
+        if keys[order[i]] != keys[order[i - 1]]:
+            starts.append(i)
+    starts.append(n_row)
+
+    ant_flags = np.zeros((n_tint, n_fint, n_ant), dtype=np.int8)
+    counts = np.zeros((n_tint, n_fint, n_ant), dtype=np.int32)
+    seen = np.zeros((n_tint, n_fint), dtype=np.int8)
+
+    changed = True
+
+    while changed:
+        changed = False
+        counts[:] = 0
+
+        for b in range(len(starts) - 1):
+            lo, hi = starts[b], starts[b + 1]
+
+            for i in range(lo, hi):
+                row_ind = order[i]
+                ti = time_map[row_ind]
+                row = get_row(row_ind, row_map)
+                a1, a2 = ant1_col[row], ant2_col[row]
+                for f in range(n_chan):
+                    if flag_col[row, f]:
+                        continue
+                    fi = freq_map[f]
+                    if seen[ti, fi]:
+                        continue
+                    seen[ti, fi] = 1
+                    if ant_flags[ti, fi, a1] or ant_flags[ti, fi, a2]:
+                        continue
+                    counts[ti, fi, a1] += 1
+                    # Autocorrelations are a single baseline of one antenna.
+                    if a2 != a1:
+                        counts[ti, fi, a2] += 1
+
+            # Clear the mask for the next baseline.
+            for i in range(lo, hi):
+                row_ind = order[i]
+                ti = time_map[row_ind]
+                for f in range(n_chan):
+                    seen[ti, freq_map[f]] = 0
+
+        for ti in range(n_tint):
+            for fi in range(n_fint):
+                for a in range(n_ant):
+                    if ant_flags[ti, fi, a] == 0 and \
+                       counts[ti, fi, a] < min_baselines:
+                        ant_flags[ti, fi, a] = 1
+                        changed = True
+
+    flags = np.empty(term_shape[:-1], dtype=np.int8)
+    for ti in range(n_tint):
+        for fi in range(n_fint):
+            for a in range(n_ant):
+                for d in range(n_dir):
+                    flags[ti, fi, a, d] = ant_flags[ti, fi, a]
+
+    return flags
+
+
+@njit(**JIT_OPTIONS)
+def apply_flags_to_flag_col(
+    flags,
+    time_map,
+    freq_map,
+    flag_col,
+    ant1_col,
+    ant2_col,
+    row_map
+):
+    """Flag data wherever either antenna's term flag is set.
+
+    Uses the same row/mapping pattern as init_flags. Only direction 0 is
+    consulted - flags are identical across directions at initialisation.
+    """
+
+    n_row = time_map.shape[0]
+    n_chan = freq_map.shape[0]
+
+    for row_ind in range(n_row):
+        ti = time_map[row_ind]
+        row = get_row(row_ind, row_map)
+        a1, a2 = ant1_col[row], ant2_col[row]
+        for f in range(n_chan):
+            fi = freq_map[f]
+            if flags[ti, fi, a1, 0] or flags[ti, fi, a2, 0]:
+                flag_col[row, f] = 1
+
+
+def init_term_flags(
+    term_shape,
+    time_map,
+    freq_map,
+    ms_kwargs,
+    min_baselines
+):
+    """Initialise term flags, honouring min_baselines.
+
+    With min_baselines <= 1 this is exactly init_flags. Otherwise antennas
+    with too few baselines are flagged and the affected rows are flagged in
+    ms_kwargs["FLAG"] (the solver's working copy).
+    """
+
+    args = (
+        term_shape,
+        time_map,
+        freq_map,
+        ms_kwargs["FLAG"],
+        ms_kwargs["ANTENNA1"],
+        ms_kwargs["ANTENNA2"],
+        ms_kwargs["ROW_MAP"]
+    )
+
+    if min_baselines <= 1:
+        return init_flags(*args)
+
+    flags = init_flags_min_baselines(*args, min_baselines)
+    apply_flags_to_flag_col(flags, *args[1:3], *args[3:])
+
+    return flags
+
+
 def update_gain_flags(
     chain_inputs,
     meta_inputs,

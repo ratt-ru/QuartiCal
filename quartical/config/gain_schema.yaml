@@ -97,6 +97,17 @@ gain:
           even when data is not partitioned by scan (by setting this to True
           and time_interval to 0).
 
+  min_baselines:
+    dtype: int
+    default: 1
+    info: Minimum number of distinct unflagged baselines an antenna must have
+          in a solution interval of this term. Antennas with fewer have their
+          gains (and parameters) flagged for that interval, and the data they
+          touch is flagged in the solver's working flags (which reach the MS
+          if output.flags is true). Repeated until no further antennas are
+          flagged. Equivalent to minblperant in CASA's gaincal. The default
+          of 1 only flags antennas with no unflagged data.
+
   initial_estimate:
     dtype: bool
     default: false
