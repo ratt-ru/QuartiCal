@@ -115,6 +115,10 @@ def init_flags_min_baselines(
                 ti = time_map[row_ind]
                 row = get_row(row_ind, row_map)
                 a1, a2 = ant1_col[row], ant2_col[row]
+                # Autocorrelations constrain no gain ratio: they are not
+                # baselines for this count (as CASA's minblperant).
+                if a1 == a2:
+                    continue
                 for f in range(n_chan):
                     if flag_col[row, f]:
                         continue
@@ -125,9 +129,7 @@ def init_flags_min_baselines(
                     if ant_flags[ti, fi, a1] or ant_flags[ti, fi, a2]:
                         continue
                     counts[ti, fi, a1] += 1
-                    # Autocorrelations are a single baseline of one antenna.
-                    if a2 != a1:
-                        counts[ti, fi, a2] += 1
+                    counts[ti, fi, a2] += 1
 
             # Clear the mask for the next baseline.
             for i in range(lo, hi):

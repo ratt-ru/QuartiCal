@@ -199,3 +199,20 @@ def test_bda_row_map():
 def test_no_flagging_when_fully_connected(min_bl):
     data = make_data(8, 3, 3)
     assert not call(data, min_bl).any()
+
+
+def test_autocorrelations_do_not_count_as_baselines():
+    """An antenna whose only unflagged data are its autocorrelation and one
+    cross baseline has one baseline, not two."""
+    ant1 = np.array([0, 0, 0, 1, 1, 2, 3], dtype=np.int32)
+    ant2 = np.array([1, 2, 3, 2, 3, 3, 3], dtype=np.int32)  # last row: 3-3 auto
+    n_row = ant1.size
+    time_map = np.zeros(n_row, dtype=np.int32)
+    freq_map = np.zeros(1, dtype=np.int32)
+    flag_col = np.zeros((n_row, 1), dtype=np.int8)
+    flag_col[[2, 4], 0] = 1  # 0-3 and 1-3 flagged: 3 keeps 2-3 and its auto
+    flags = init_flags_min_baselines(
+        (1, 1, 4, 1, 1), time_map, freq_map, flag_col, ant1, ant2, None, 2
+    )
+    assert flags[0, 0, 3, 0] == 1
+    assert flags[0, 0, :3, 0].sum() == 0
