@@ -75,6 +75,7 @@ def term_options(term_type, initial_estimate, load_from=None):
         time_interval=1,
         freq_interval=1,
         respect_scan_boundaries=False,
+        min_baselines=1,
         initial_estimate=initial_estimate,
         load_from=load_from,
         interp_mode="reim",

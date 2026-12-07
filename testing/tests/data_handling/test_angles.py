@@ -407,6 +407,7 @@ def _parallactic_angle_term():
         time_interval=1,
         freq_interval=0,
         respect_scan_boundaries=False,
+        min_baselines=1,
         initial_estimate=False,
         load_from=None,
         interp_mode="reim",
