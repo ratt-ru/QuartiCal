@@ -2,7 +2,7 @@ from collections import namedtuple
 import numpy as np
 import dask.array as da
 from quartical.gains.gain import Gain
-from quartical.gains.general.flagging import init_flags
+from quartical.gains.general.flagging import init_term_flags
 
 ms_inputs = namedtuple(
     "ms_inputs",
@@ -186,14 +186,12 @@ class ParameterizedGain(Gain):
         params = term_kwargs[f"{self.name}_initial_params"].copy()
 
         # Init parameter flags by looking for intervals with no data.
-        param_flags = init_flags(
+        param_flags = init_term_flags(
             param_shape,
             term_kwargs[f"{self.name}_param_time_map"],
             term_kwargs[f"{self.name}_param_freq_map"],
-            ms_kwargs["FLAG"],
-            ms_kwargs["ANTENNA1"],
-            ms_kwargs["ANTENNA2"],
-            ms_kwargs["ROW_MAP"]
+            ms_kwargs,
+            self.min_baselines
         )
 
         param_flags |= term_kwargs[f"{self.name}_initial_param_flags"]
@@ -201,14 +199,12 @@ class ParameterizedGain(Gain):
         gains = term_kwargs[f"{self.name}_initial_gain"].copy()
 
         # Init gain flags by looking for intervals with no data.
-        gain_flags = init_flags(
+        gain_flags = init_term_flags(
             gain_shape,
             term_kwargs[f"{self.name}_time_map"],
             term_kwargs[f"{self.name}_freq_map"],
-            ms_kwargs["FLAG"],
-            ms_kwargs["ANTENNA1"],
-            ms_kwargs["ANTENNA2"],
-            ms_kwargs["ROW_MAP"]
+            ms_kwargs,
+            self.min_baselines
         )
 
         gain_flags |= term_kwargs[f"{self.name}_initial_gain_flags"]
