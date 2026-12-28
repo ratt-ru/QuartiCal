@@ -11,7 +11,7 @@ import quartical.gains.general.factories as factories
 from quartical.gains.general.solver_components import build_jhj_jhr_impl
 from quartical.gains.general.solver_loop import build_param_solver_impl
 from quartical.gains.general.parameters import get_identity_params
-from quartical.gains.general.residuals import phase_only_residual_factory
+from quartical.gains.general.residuals import standard_residual_factory
 from quartical.gains.general.accumulator import (
     triangular_accumulator_factories
 )
@@ -128,10 +128,9 @@ def nb_compute_jhj_jhr(
     row_weights_type = ms_inputs[row_weights_idx]
 
     # The accumulation loop itself is shared between kernels - only the hooks
-    # below (the per-term maths) are specific to phase terms. Phase's residual
-    # normalises out amplitude. Phase has no per-channel coefficients, so there
-    # is no compute_channel_coeffs hook (the accumulate hook receives an empty
-    # channel_coeffs tuple).
+    # below (the per-term maths) are specific to phase terms. Phase has no
+    # per-channel coefficients, so there is no compute_channel_coeffs hook (the
+    # accumulate hook receives an empty channel_coeffs tuple).
     # Inlined into the trampoline below for a private cache namespace.
     shared_impl = build_jhj_jhr_impl(
         corr_mode=corr_mode,
@@ -139,7 +138,7 @@ def nb_compute_jhj_jhr(
         accumulate_jhj_jhr_factory=accumulate_jhj_jhr_factory,
         zero_jhj_jhr_factory=accumulator.zero,
         flush_jhj_jhr_factory=accumulator.flush,
-        compute_residual_factory=phase_only_residual_factory,
+        compute_residual_factory=standard_residual_factory,
         compute_channel_coeffs_factory=None,
         mirror_jhj_factory=accumulator.mirror,
     )
@@ -212,9 +211,18 @@ def nb_finalize_update(
         gain_flags = chain_inputs.gain_flags[active_term]
         params = chain_inputs.params[active_term]
 
-        update = native_imdry.update
+        # The accumulated jhr and jhj are the imaginary and real parts of
+        # S = sum(w * conj(v) * d), where d is the data less the contribution
+        # of every other direction. The chi-squared is sinusoidal in each
+        # phase, so arg(S) is the exact minimiser over that phase. It is
+        # bounded, invariant to the amplitude scale of the data and, unlike
+        # the linear solution in native_imdry.update, valid when the curvature
+        # is negative i.e. when the phase error exceeds pi/2.
+        jhj = native_imdry.jhj
+        jhr = native_imdry.jhr
 
         n_tint, n_fint, n_ant, n_dir, n_corr = gain.shape
+        n_param = params.shape[-1]
 
         if dd_term:
             dir_loop = [d for d in range(n_dir) if d not in pinned_directions]
@@ -229,13 +237,15 @@ def nb_finalize_update(
                         p = params[ti, fi, a, d]
                         g = gain[ti, fi, a, d]
                         fl = gain_flags[ti, fi, a, d]
-                        upd = update[ti, fi, a, d]
+                        jhj_sel = jhj[ti, fi, a, d]
+                        jhr_sel = jhr[ti, fi, a, d]
 
                         if fl == 1:
                             p[:] = 0
                             set_identity(g)
                         else:
-                            p += upd
+                            for i in range(n_param):
+                                p[i] += np.arctan2(jhr_sel[i], jhj_sel[i, i])
                             param_to_gain(p, g)
 
     return impl
@@ -272,8 +282,14 @@ def accumulate_jhj_jhr_factory(corr_mode):
     accumulation loop (see solver_components.py). The phase chain rule uses the
     active-term gain (drv = -1j*conj(g)), so the gain argument is consumed.
     The channel_coeffs argument is empty (phase has no compute_channel_coeffs
-    hook) and unused; the normalisation applied to the residual is recomputed
-    here from the operators rather than being passed in from compute_residual.
+    hook) and unused.
+
+    The diagonal of jhj is the exact curvature of the chi-squared with respect
+    to each phase, i.e. the Gauss-Newton term plus Re(conj(g)*J^H W r). This
+    makes jhj and jhr the real and imaginary parts of one weighted sum which is
+    linear in the data. See finalize_update for how they form the update.
+    NB: Normalising each visibility by its amplitude would make the sum
+    nonlinear in the noise, and bias the update towards zero at low SNR.
     """
 
     if corr_mode.literal_value == 4:
@@ -291,36 +307,18 @@ def accumulate_jhj_jhr_factory(corr_mode):
             jh_30 = lop_2*rop_1
             jh_33 = lop_3*rop_3
 
-            # The J^H element for a correlation is its Kronecker row contracted
-            # over those two columns. Both the residual and the weights are
-            # normalised by its reciprocal squared modulus, guarded against a
-            # zero element.
-            jh_0 = jh_00 + jh_03
-            jh_3 = jh_30 + jh_33
-            n_0 = 0 if jh_0 == 0 else 1/(jh_0.real**2 + jh_0.imag**2)
-            n_3 = 0 if jh_3 == 0 else 1/(jh_3.real**2 + jh_3.imag**2)
-
-            nres_0 = wres[0]*n_0
-            nres_3 = wres[3]*n_3
-
-            # jhwr = J^H W r: each Kronecker row contracted with the
-            # normalised, already weighted residual.
-            r_0 = jh_00*nres_0 + jh_03*nres_3
-            r_3 = jh_30*nres_0 + jh_33*nres_3
-
             g_3 = gain[3]
             gc_0 = gain[0].conjugate()
             gc_3 = gain[3].conjugate()
 
-            drv_00 = -1j*gc_0
-            drv_13 = -1j*gc_3
+            # conj(g) J^H W r: each Kronecker row contracted with the weighted
+            # residual.
+            r_0 = gc_0*(jh_00*wres[0] + jh_03*wres[3])
+            r_3 = gc_3*(jh_30*wres[0] + jh_33*wres[3])
 
-            upd_00 = (drv_00*r_0).real
-            upd_11 = (drv_13*r_3).real
-
-            # jhwj = J^H W J, with the normalisation folded into the weights.
-            w_0 = n_0 * w[0]
-            w_3 = n_3 * w[3]
+            # jhwj = J^H W J.
+            w_0 = w[0]
+            w_3 = w[3]
 
             j_00 = jh_00.conjugate()
             j_03 = jh_03.conjugate()
@@ -332,11 +330,11 @@ def accumulate_jhj_jhr_factory(corr_mode):
             jhwj_33 = jh_30*w_0*j_30 + jh_33*w_3*j_33
 
             return (
-                jhj_jhr[0] + jhwj_00.real,
+                jhj_jhr[0] + jhwj_00.real + r_0.real,
                 jhj_jhr[1] + (gc_0*jhwj_03*g_3).real,
-                jhj_jhr[2] + jhwj_33.real,
-                jhj_jhr[3] + upd_00,
-                jhj_jhr[4] + upd_11,
+                jhj_jhr[2] + jhwj_33.real + r_3.real,
+                jhj_jhr[3] + r_0.imag,
+                jhj_jhr[4] + r_3.imag,
             )
 
     elif corr_mode.literal_value == 2:
@@ -344,35 +342,22 @@ def accumulate_jhj_jhr_factory(corr_mode):
 
             rop_0, rop_1 = rop[0], rop[1]
 
-            # Normalisation factor: 1/|rop|^2 per corr, zero-guarded.
-            n_0 = 0 if rop_0 == 0 else 1/(rop_0.real**2 + rop_0.imag**2)
-            n_1 = 0 if rop_1 == 0 else 1/(rop_1.real**2 + rop_1.imag**2)
-
-            # jhwr element (diagonal only).
-            r_0 = wres[0]*n_0*rop_0
-            r_1 = wres[1]*n_1*rop_1
-
-            gc_0 = gain[0].conjugate()
-            gc_1 = gain[1].conjugate()
-
-            drv_00 = -1j*gc_0
-            drv_23 = -1j*gc_1
-
-            upd_00 = (drv_00*r_0).real
-            upd_11 = (drv_23*r_1).real
+            # conj(g) J^H W r (diagonal only).
+            r_0 = gain[0].conjugate()*rop_0*wres[0]
+            r_1 = gain[1].conjugate()*rop_1*wres[1]
 
             # jhwj element (diagonal, real). The off-diagonal (jhj_jhr[1]) is
             # never set, so it stays at the zero the accumulator was
             # initialised with.
-            jhj_00 = (rop_0*n_0*w[0]*rop_0.conjugate()).real
-            jhj_11 = (rop_1*n_1*w[1]*rop_1.conjugate()).real
+            jhj_00 = (rop_0*w[0]*rop_0.conjugate()).real
+            jhj_11 = (rop_1*w[1]*rop_1.conjugate()).real
 
             return (
-                jhj_jhr[0] + jhj_00,
+                jhj_jhr[0] + jhj_00 + r_0.real,
                 jhj_jhr[1],
-                jhj_jhr[2] + jhj_11,
-                jhj_jhr[3] + upd_00,
-                jhj_jhr[4] + upd_11,
+                jhj_jhr[2] + jhj_11 + r_1.real,
+                jhj_jhr[3] + r_0.imag,
+                jhj_jhr[4] + r_1.imag,
             )
 
     elif corr_mode.literal_value == 1:
@@ -380,22 +365,15 @@ def accumulate_jhj_jhr_factory(corr_mode):
 
             rop_0 = rop[0]
 
-            # Normalisation factor: 1/|rop|^2, zero-guarded.
-            n_0 = 0 if rop_0 == 0 else 1/(rop_0.real**2 + rop_0.imag**2)
-
-            # jhwr element.
-            r_0 = wres[0]*n_0*rop_0
-
-            gc_0 = gain[0].conjugate()
-            drv_00 = -1j*gc_0
-            upd_00 = (drv_00*r_0).real
+            # conj(g) J^H W r.
+            r_0 = gain[0].conjugate()*rop_0*wres[0]
 
             # jhwj element (real).
-            jhj_00 = (rop_0*n_0*w[0]*rop_0.conjugate()).real
+            jhj_00 = (rop_0*w[0]*rop_0.conjugate()).real
 
             return (
-                jhj_jhr[0] + jhj_00,
-                jhj_jhr[1] + upd_00,
+                jhj_jhr[0] + jhj_00 + r_0.real,
+                jhj_jhr[1] + r_0.imag,
             )
     else:
         raise ValueError("Unsupported number of correlations.")

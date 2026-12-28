@@ -2,8 +2,8 @@
 type: decision-ledger
 title: Design Decisions
 description: "Why QuartiCal is built the way it is — a ledger of decisions, their rationale, and their consequences. Append new entries as decisions land."
-timestamp: 2026-10-29
-last_verified_commit: 21141b1
+timestamp: 2026-12-28
+last_verified_commit: 47bcf2c
 ---
 
 # Design Decisions
@@ -1145,6 +1145,30 @@ here: they mark what should *not* be entrenched and what repeatedly bites contri
   this read. `test_angles.py` serves FEED as per-SPW partitions and as one row per
   partition.
 - **Source:** branch issue-352 (2026-10-27), addressing ratt-ru/QuartiCal#352.
+
+## The phase update is the angle of a weighted sum
+
+- **Context:** a phase-only residual, which rescales every visibility to the model amplitude,
+  makes the update of one phase `sum(w sin(phi_d - phi_v)) / sum(w)`. When the SNR of one
+  visibility is well below one, noise shrinks the mean of the sine but not the denominator, so
+  each iteration covers only a small fraction of the remaining distance (about 4% at an SNR of
+  0.05) and the solve stalls at the iteration cap (issue 465).
+- **Decision:** accumulate `S = sum(w conj(v) d)` for each phase, where `d` is the data less the
+  contribution of the other directions, and step by `arg(S)`. JHr holds `Im(S)` and the diagonal
+  of JHJ holds `Re(S)`, which is the exact curvature of the chi-squared.
+- **Rationale:** `S` is linear in the data, so noise averages out of both parts. The chi-squared
+  is sinusoidal in each phase, so `arg(S)` is its exact minimiser with the other phases fixed.
+  The plain Gauss-Newton step, `Im(S) / sum(w |v|^2)`, also averages the noise, but is
+  proportional to the amplitude of the data: it diverges when the data are more than about twice
+  the model, and crawls when they are much fainter. An amplitude scale cancels in `arg(S)`.
+- **Consequences:** visibilities are weighted by their model and data amplitudes rather than
+  equally. With several directions, an amplitude error is not absorbed by a phase and leaks
+  slightly between directions: about 1 degree rms for four directions with data three times the
+  model, where the normalised residual had none. The exported JHJ is `sum(w |v|^2)` in scale
+  rather than `sum(w)`. crosshand_phase and the delay/TEC families still use the normalised
+  residual, and their behaviour at low SNR has not been measured.
+- **Source:** issue 465. `testing/tests/gains/test_phase_robustness.py` guards the low SNR,
+  amplitude scale and direction-dependent cases.
 
 ## Known debt (do not entrench)
 
