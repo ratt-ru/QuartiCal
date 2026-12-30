@@ -7,7 +7,7 @@ from itertools import cycle
 from quartical.gains.general.generics import combine_gains, combine_flags
 from quartical.weights.robust import robust_reweighting
 from quartical.statistics.stat_kernels import compute_mean_postsolve_chisq
-from quartical.statistics.logging import log_chisq
+from quartical.statistics.logging import log_chisq, log_unconverged
 
 
 meta_args_nt = namedtuple(
@@ -190,6 +190,9 @@ def solver_wrapper(
         corr_mode
     )
 
+    # Terms whose last solve stopped at the iteration limit.
+    unconverged = {}
+
     for ind, (term, iters) in enumerate(zip(cycle(chain), iter_recipe)):
 
         active_term = chain.index(term)
@@ -261,6 +264,15 @@ def solver_wrapper(
                 jhj = np.zeros(active_spec.shape, dtype=np.complex128)
             conv_iter, conv_perc = 0, 1
 
+        # If every gain is flagged, there is nothing left which could converge.
+        if term.solver and iters:
+            all_flagged = np.all(results_dict[f"{term.name}_gain_flags"] == 1)
+            if conv_perc < solver_opts.convergence_fraction \
+                    and not all_flagged:
+                unconverged[term.name] = (conv_iter, conv_perc)
+            else:
+                unconverged.pop(term.name, None)
+
         # If reweighting is enabled, do it when the epoch changes, except
         # for the final epoch - we don't reweight if we won't solve again.
         if solver_opts.robust:
@@ -304,6 +316,7 @@ def solver_wrapper(
     )
 
     log_chisq(presolve_chisq, postsolve_chisq, data_xds_meta, block_id)
+    log_unconverged(unconverged, data_xds_meta, block_id)
 
     results_dict["presolve_chisq"] = presolve_chisq
     results_dict["postsolve_chisq"] = postsolve_chisq

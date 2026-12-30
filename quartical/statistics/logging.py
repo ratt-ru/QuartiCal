@@ -68,6 +68,40 @@ def log_chisq(pre, post, attrs, block_id=None):
     logger.opt(colors=True).info(msg)
 
 
+def log_unconverged(unconverged, attrs, block_id=None):
+    """Logs a message per chunk naming terms which stopped at their limit.
+
+    Args:
+        unconverged: A dict mapping the name of each term whose last solve
+            used every iteration in solver.iter_recipe without reaching
+            solver.convergence_fraction to a tuple of (iterations, converged
+            fraction).
+        attrs: xarray.Dataset attrs that contain useful metadata.
+        block_id: The location of the chunk, as supplied by dask.
+    """
+
+    if not unconverged:
+        return
+
+    t_chunk, f_chunk, _ = block_id
+
+    ddid = attrs.get("DATA_DESC_ID", "?")
+    scan = attrs.get("SCAN_NUMBER", "?")
+    field = attrs.get("FIELD_ID", "?")
+
+    msg = (f"\n    FLD: {field} SPW: {ddid} SCN: {scan} "
+           f"T_CHUNK: {t_chunk} F_CHUNK: {f_chunk} "
+           f"Stopped at the iteration limit:")
+
+    for name, (iters, fraction) in unconverged.items():
+        # Truncate, so that a value below the threshold never rounds up to it.
+        percentage = np.floor(fraction * 1000) / 10
+        msg += (f"\n    {name}: {percentage:.1f}% of unflagged gains "
+                f"converged after {iters} iterations")
+
+    logger.info(msg)
+
+
 def log_summary_stats(stats_xds_list):
 
     tables = []
