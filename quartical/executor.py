@@ -12,6 +12,7 @@ from quartical.data_handling.ms_handler import (read_xds_list,
                                                 write_xds_list,
                                                 preprocess_xds_list,
                                                 postprocess_xds_list)
+from quartical.data_handling.history import write_history
 from quartical.data_handling.model_handler import add_model_graph
 from quartical.data_handling.angles import (make_parangle_xds_list,
                                             assign_parangle_data,
@@ -194,6 +195,8 @@ def _execute(exitstack):
         )
 
     logger.success("{:.2f} seconds taken to execute graph.", time.time() - t0)
+
+    write_history(opts)
 
     log_summary_stats(stats_xds_list)
 
