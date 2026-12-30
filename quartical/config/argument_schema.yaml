@@ -347,7 +347,11 @@ solver:
       times, use a longer list e.g. [20,10,5,15,5,0] would do the same as
       the first example but then do an additional 15 iterations for K, 5 for
       G and skip B. Setting to zero effectively disables solving for that
-      term and can be used in conjunction with iterpolation.
+      term and can be used in conjunction with iterpolation. These values are
+      upper limits, as a solver stops early once it satisfies
+      solver.convergence_fraction. On noisy data the limit is often what ends
+      the solve, so it can affect both run time and results. Terms which stop
+      at the limit are logged per chunk.
 
   propagate_flags:
     dtype: bool
@@ -389,16 +393,17 @@ solver:
     dtype: float
     default: 0.99
     info:
-      The fraction of gain values which must converge before a solver will
-      exit prematurely.
+      The fraction of unflagged gain values which must converge before a solver
+      will exit prematurely. A small number of poorly constrained solution
+      intervals is enough to keep a chunk below this fraction, in which case
+      the solver runs for every iteration given in solver.iter_recipe.
 
   convergence_criteria:
     dtype: float
     default: 1e-6
     info:
       The change in the value of the gain below which it considered to have
-      converged. Set to zero to iterate for the number of interations
-      specified in solver.iter_recipe.
+      converged. Must be at least 1e-8.
 
   reference_antenna:
     dtype: Union[int, str]
