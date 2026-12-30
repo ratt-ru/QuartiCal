@@ -227,6 +227,14 @@ output:
       If True, write out flags to FLAG and FLAG_ROW. This can be disabled if
       you want QuartiCal to leave the measurement set flags unaltered.
 
+  history:
+    dtype: bool
+    default: True
+    info:
+      If True, append a row to the HISTORY subtable when products or flags are
+      written to the measurement set. The row contains the QuartiCal version,
+      the command line and the value of every option.
+
   apply_p_jones_inv:
     dtype: bool
     default: false

@@ -2,14 +2,14 @@
 type: stub
 title: Data Handling
 description: "Measurement Set I/O, chunking, selection, and derived quantities."
-timestamp: 2026-10-27
-last_verified_commit: 43e8776
+timestamp: 2026-12-30
+last_verified_commit: 47bcf2c
 ---
 
 # Data Handling
 
-**STUB** — the predict section below is verified; the rest of the scope is still
-pending. Fill in when working in this subsystem (see maintenance rule in CLAUDE.md).
+**STUB** — the predict and HISTORY sections below are verified; the rest of the scope
+is still pending. Fill in when working in this subsystem (see maintenance rule in CLAUDE.md).
 Do not fabricate content to fill this page; document only what you have verified in
 source.
 
@@ -20,6 +20,22 @@ source.
 - Chunking strategy: how config chunk specs become dask chunks.
 - Selection (field/ddid/scan), weight/flag preprocessing.
 - Parallactic angle machinery and BDA support.
+
+## HISTORY (`quartical/data_handling/history.py`)
+
+`write_history` appends one row to the HISTORY subtable, from the client process, after the
+end-to-end compute returns. It does so when `output.history` is set (the default) and the
+run writes products or flags.
+
+- `MESSAGE` holds the version and the columns written, `CLI_COMMAND` the shell-quoted
+  command line, and `APP_PARAMS` one `section.option=value` string per option, so values
+  which come from a config file or a default are recorded too.
+- The row goes through python-casacore rather than dask-ms, so it is skipped for
+  measurement sets which are not CASA tables.
+- The lock is taken explicitly: dask-ms holds tables open with user locking, and casacore
+  shares the open table within a process.
+- Failure to write the row is a warning, because the calibration outputs are already on
+  disk by then.
 
 ## Predict (`quartical/data_handling/predict.py`)
 
