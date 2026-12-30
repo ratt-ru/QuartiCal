@@ -2,8 +2,8 @@
 type: architecture
 title: Solver Architecture
 description: "How gain terms, mappings, and the calibration graph fit together — read before touching quartical/gains/ or quartical/calibration/."
-timestamp: 2026-10-30
-last_verified_commit: 059c806
+timestamp: 2026-12-28
+last_verified_commit: 47bcf2c
 ---
 
 # Solver Architecture
@@ -270,6 +270,10 @@ the same skeleton:
   for the single-direction case (`single_dir`) which accumulates each row's JHJ/JHr
   contributions in registers and flushes to memory once per row — valid because the antenna
   pair, and hence the accumulation target, is fixed along a row.
+- `phase` does not use the update which `compute_update` produces. Its accumulated JHr and JHJ
+  diagonal are the imaginary and real parts of one weighted sum, and its `finalize_update` steps
+  by the angle of that sum. See "The phase update is the angle of a weighted sum" in
+  [design-decisions.md](design-decisions.md).
 - `compute_update` (the invert-over-intervals loop) exists exactly once, in
   `quartical/gains/general/solver_components.py`. The solver-loop builders in `solver_loop.py`
   resolve it in their own module scope, so kernel modules do not import it at all. The one
@@ -307,9 +311,9 @@ labelled hook table rather than a run of positional factories.
   otherwise).
 - `compute_residual_factory(corr_mode) -> compute_residual(r, v)` — returns the per-correlation
   residual tuple. Three implementations in `general/residuals.py` cover every term:
-  `standard_residual_factory` (`r - v`: complex, diag_complex, rotation, rotation_measure,
-  crosshand_phase_null_v), `phase_only_residual_factory` (rescales `r` to `|v|`, so only phase
-  reaches the normal equations: phase, crosshand_phase and the delay/TEC families) and
+  `standard_residual_factory` (`r - v`: complex, diag_complex, phase, rotation,
+  rotation_measure, crosshand_phase_null_v), `phase_only_residual_factory` (rescales `r` to
+  `|v|`, so only phase reaches the normal equations: crosshand_phase and the delay/TEC families) and
   `amplitude_only_residual_factory` (rescales `v` to `|r|`: amplitude).
 - `compute_channel_coeffs_factory(corr_mode) -> compute_channel_coeffs(ms_inputs, meta_inputs, f)`
   (optional) — the per-channel coefficient tuple for terms with a frequency-dependent parameter
@@ -369,10 +373,9 @@ tuple `(coeff,)` with `coeff = 2*pi*(chan_freq[f]/cf_mid - 1)` and `cf_mid = (MI
 (the same band-midpoint rescaling the solver applies to the parameters). That tuple is the entire
 `channel_coeffs` passed to the accumulate hook, so `coeff` is at `channel_coeffs[0]` in every corr
 mode. For its residual it passes the shared `phase_only_residual_factory` — `r*normf - v` with
-`normf = |v|/|r|`. Delay's accumulate hook is phase's with the
-chain-rule coefficient folded in — it scales JHr by `coeff` and JHJ by `coeff**2` (from
-differentiating the frequency-dependent exponent) and, like phase, recomputes its own
-operator-based normalisation. This shows that a flat coefficient tuple from the channel-coefficient
+`normf = |v|/|r|`. Its accumulate hook scales JHr by `coeff` and JHJ by `coeff**2` (from
+differentiating the frequency-dependent exponent) and recomputes its own operator-based
+normalisation. This shows that a flat coefficient tuple from the channel-coefficient
 hook is a numba-safe way to thread per-channel data into the accumulate hook (a nested tuple return
 would trip the parfor array analysis; see the NOTE in `solver_components.py`).
 
